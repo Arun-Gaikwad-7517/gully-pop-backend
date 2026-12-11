@@ -2,12 +2,17 @@
 import db from "../config/db.js";
 
 // CREATE ORDER
-export const createOrder = async (
-  customerName,
+export const createOrder = async ({
+  customer_name,
   phone,
   items,
-  totalAmount
-) => {
+  total_amount,
+}) => {
+  // Validate input before starting transaction
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error("Order must contain at least one item.");
+  }
+
   const client = await db.connect();
 
   try {
@@ -15,22 +20,29 @@ export const createOrder = async (
 
     const primaryItem = items[0];
 
+    const totalQuantity = items.reduce(
+      (sum, item) => sum + item.quantity,
+      0
+    );
+
+    // Insert main order
     const orderResult = await client.query(
       `INSERT INTO orders
        (customer_name, phone, flavour, quantity, total_amount, status)
        VALUES ($1, $2, $3, $4, $5, 'New')
        RETURNING id`,
       [
-        customerName,
+        customer_name,
         phone,
         primaryItem.flavour,
-        items.reduce((sum, item) => sum + item.quantity, 0),
-        totalAmount,
+        totalQuantity,
+        total_amount,
       ]
     );
 
     const orderId = orderResult.rows[0].id;
 
+    // Insert individual order items
     for (const item of items) {
       await client.query(
         `INSERT INTO order_items
@@ -48,10 +60,16 @@ export const createOrder = async (
 
     await client.query("COMMIT");
 
-    return { insertId: orderId };
+    return {
+      insertId: orderId,
+      customer_name,
+      items,
+    };
+
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
+
   } finally {
     client.release();
   }
